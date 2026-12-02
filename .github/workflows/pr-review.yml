@@ -1,0 +1,72 @@
+# Reusable Kiro PR review — lives in namchinbayar/kiro-workflows.
+# Other repos call it with a short caller workflow (see caller/kiro-review.yml).
+#
+# Kiro reads the PR diff and posts a review: a summary comment plus inline
+# comments on specific lines. Review only, never pushes code.
+
+name: Kiro PR Review (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      effort:
+        description: "Reasoning depth: low | medium | high | xhigh | max (higher = more credits)"
+        type: string
+        default: medium
+      extra_focus:
+        description: "Repo-specific things to check, appended to the prompt"
+        type: string
+        default: ""
+      kiro_version:
+        description: "Kiro CLI version to install (latest or e.g. 3.5.0)"
+        type: string
+        default: latest
+    secrets:
+      KIRO_API_KEY:
+        required: true
+
+jobs:
+  review:
+    # Skip drafts, bot PRs (Dependabot/Renovate) and PRs labeled skip-kiro.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(github.event.pull_request.labels.*.name, 'skip-kiro')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A new push cancels the review still running for the same PR.
+    concurrency:
+      group: kiro-review-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The job token is read-only for code (contents: read), so even with
+      # trusted tools Kiro can't push — it can only comment on the PR.
+      - uses: kirodotdev-labs/kiro-action@v0.3.0
+        with:
+          kiro_api_key: ${{ secrets.KIRO_API_KEY }}
+          kiro_version: ${{ inputs.kiro_version }}
+          kiro_args: "--trust-all-tools --effort ${{ inputs.effort }}"
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}.
+            Compare against the base branch (${{ github.event.pull_request.base.ref }}) and review only the changed code.
+
+            Focus on:
+              - Correctness: logic bugs, edge cases, error handling
+              - Security:    injection, auth bypasses, secrets or keys in code
+              - Performance: N+1 queries, needless re-renders or loops, leaks
+              - Tests:       whether new behavior is covered
+
+            ${{ inputs.extra_focus }}
+
+            Post one top-level review comment with your findings, most severe first.
+            Leave inline comments for line-specific issues. Be concise: flag what
+            matters and skip style nitpicks. If nothing needs fixing, say so in one line.
+
+            Do not push code changes — review only.
