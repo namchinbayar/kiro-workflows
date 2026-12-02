@@ -1,8 +1,8 @@
 # Reusable Kiro PR review — lives in namchinbayar/kiro-workflows.
 # Other repos call it with a short caller workflow (see caller/kiro-review.yml).
 #
-# Kiro reads the PR diff and posts a review: a summary comment plus inline
-# comments on specific lines. Review only, never pushes code.
+# Kiro reads the PR diff and posts its review as one PR comment.
+# Review only, never pushes code.
 
 name: Kiro PR Review (reusable)
 
@@ -46,9 +46,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The job token is read-only for code (contents: read), so even with
-      # trusted tools Kiro can't push — it can only comment on the PR.
-      - uses: kirodotdev-labs/kiro-action@v0.3.0
+      # The job token is read-only for code (contents: read), so Kiro can't push.
+      - id: kiro
+        uses: kirodotdev-labs/kiro-action@v0.3.0
         with:
           kiro_api_key: ${{ secrets.KIRO_API_KEY }}
           kiro_version: ${{ inputs.kiro_version }}
@@ -65,8 +65,28 @@ jobs:
 
             ${{ inputs.extra_focus }}
 
-            Post one top-level review comment with your findings, most severe first.
-            Leave inline comments for line-specific issues. Be concise: flag what
-            matters and skip style nitpicks. If nothing needs fixing, say so in one line.
+            Use git (e.g. git diff origin/${{ github.event.pull_request.base.ref }}...HEAD) to see the changes.
+            Reply with your review in Markdown, most severe findings first, citing
+            file:line for each. Be concise: flag what matters and skip style nitpicks.
+            If nothing needs fixing, say so in one line.
 
-            Do not push code changes — review only.
+            Your reply is posted to the PR by the workflow, so don't try to post it
+            yourself, and don't change any files — review only.
+
+      # The action doesn't give Kiro a GitHub token, so post its reply here.
+      # One comment per PR, edited in place on each new push.
+      - name: Post review comment
+        if: steps.kiro.outputs.kiro_output != ''
+        uses: actions/github-script@v7
+        env:
+          REVIEW: ${{ steps.kiro.outputs.kiro_output }}
+        with:
+          script: |
+            const marker = '<!-- kiro-review -->';
+            const body = `${marker}\n### Kiro review\n\n${process.env.REVIEW}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find(c => c.body?.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
