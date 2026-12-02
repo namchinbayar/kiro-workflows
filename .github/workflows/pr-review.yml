@@ -27,9 +27,11 @@ on:
 
 jobs:
   review:
-    # Skip drafts, bot PRs (Dependabot/Renovate) and PRs labeled skip-kiro.
+    # Skip drafts, fork PRs (no secrets there), bot PRs (Dependabot/Renovate)
+    # and PRs labeled skip-kiro.
     if: >-
       github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.type != 'Bot' &&
       !contains(github.event.pull_request.labels.*.name, 'skip-kiro')
     runs-on: ubuntu-latest
@@ -83,7 +85,9 @@ jobs:
         with:
           script: |
             const marker = '<!-- kiro-review -->';
-            const body = `${marker}\n### Kiro review\n\n${process.env.REVIEW}`;
+            // Drop trailing metadata lines Kiro sometimes appends (e.g. "PR_TITLE: ...").
+            const review = process.env.REVIEW.replace(/(\n\s*[A-Z]+_[A-Z_]+:[^\n]*)+\s*$/, '').trim();
+            const body = `${marker}\n### Kiro review\n\n${review}`;
             const { owner, repo } = context.repo;
             const issue_number = context.payload.pull_request.number;
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
